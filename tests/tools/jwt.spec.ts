@@ -1,5 +1,5 @@
 import { describe, assert, test } from "vitest";
-import { getTokenPayload, isTokenExpired } from "@/tools/jwt";
+import { getTokenPayload, isTokenExpired, isTokenPastExpiry } from "@/tools/jwt";
 
 describe("jwt", function () {
     describe("getTokenPayload()", function () {
@@ -12,6 +12,72 @@ describe("jwt", function () {
             assert.deepEqual(payload, { test: 123 });
         });
 
+        test("Should read a payload whose base64url has - or _ in it", function () {
+            // A JWT is base64url. These come out with `-` or `_` where plain
+            // base64 has `+` or `/`, which `atob` does not read: the payload came
+            // back empty, and with it the token counted as expired.
+            const payloads = [
+                { email: "a~b@example.com", exp: 9999999999 },
+                { note: "ab?", exp: 9999999999 },
+                { name: "ÿ>ÿ?ÿ", exp: 9999999999 },
+                { id: "\u00ff\u00fe\u00fd", exp: 9999999999 },
+            ];
+            for (const payload of payloads) {
+                const part = Buffer.from(JSON.stringify(payload)).toString("base64url");
+                assert.match(part, /[-_]/, JSON.stringify(payload));
+
+                const token = "eyJhbGciOiJIUzI1NiJ9." + part + ".signature";
+
+                assert.deepEqual(getTokenPayload(token), payload);
+                assert.isFalse(isTokenExpired(token));
+            }
+        });
+
+        test("Should read a payload with characters outside ASCII", function () {
+            const payload = {
+                email: "zoë@exämple.com",
+                name: "Łukasz 🦊 مرحبا",
+                exp: 9999999999,
+            };
+            const part = Buffer.from(JSON.stringify(payload)).toString("base64url");
+
+            assert.deepEqual(getTokenPayload("h." + part + ".s"), payload);
+        });
+
+        test("Should read a payload with or without base64 padding", function () {
+            for (const payload of [{ a: 1 }, { ab: 1 }, { abc: 1 }]) {
+                const json = JSON.stringify(payload);
+                assert.deepEqual(
+                    getTokenPayload("h." + Buffer.from(json).toString("base64") + ".s"),
+                    payload,
+                );
+                assert.deepEqual(
+                    getTokenPayload(
+                        "h." + Buffer.from(json).toString("base64url") + ".s",
+                    ),
+                    payload,
+                );
+            }
+        });
+
+        test("Should fallback to empty object on anything that is not a token", function () {
+            const testCases: any[] = [
+                "a",
+                ".",
+                "..",
+                "a..c",
+                "a.!!!.c",
+                "a.bnVsbA.c", // null
+                42,
+                null,
+                undefined,
+                {},
+            ];
+            for (let i in testCases) {
+                assert.deepEqual(getTokenPayload(testCases[i]), {}, "scenario " + i);
+            }
+        });
+
         test("Should fallback to empty object on invalid JWT string", function () {
             const testCases = ["", "abc", "a.b.c"];
             for (let i in testCases) {
@@ -19,6 +85,23 @@ describe("jwt", function () {
                 const payload = getTokenPayload(test);
                 assert.deepEqual(payload, {}, "scenario " + i);
             }
+        });
+    });
+
+    describe("isTokenPastExpiry()", function () {
+        test("Should be true only for a token that says it has run out", function () {
+            const now = Math.floor(Date.now() / 1000);
+            const token = (payload: object) =>
+                "h." + Buffer.from(JSON.stringify(payload)).toString("base64url") + ".s";
+
+            assert.isTrue(isTokenPastExpiry(token({ exp: now - 1 })));
+            assert.isTrue(isTokenPastExpiry(token({ exp: 1 })));
+            assert.isFalse(isTokenPastExpiry(token({ exp: now + 60 })));
+            // nothing is known about these, so nothing is claimed
+            assert.isFalse(isTokenPastExpiry(token({ id: "u1" })));
+            assert.isFalse(isTokenPastExpiry(token({ exp: "soon" })));
+            assert.isFalse(isTokenPastExpiry("an-opaque-api-token"));
+            assert.isFalse(isTokenPastExpiry(""));
         });
     });
 

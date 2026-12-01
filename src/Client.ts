@@ -13,6 +13,7 @@ import { SQLService } from "@/services/SQLService";
 import { SvelteKitAuthStore } from "@/stores/SveltekitAuthStore";
 import { RecordModel } from "@/tools/dtos";
 import { convertToFormDataIfNeeded, isFormData } from "@/tools/formdata";
+import { isTokenPastExpiry } from "@/tools/jwt";
 import {
     FileOptions,
     normalizeUnknownQueryParams,
@@ -573,6 +574,9 @@ export default class Client {
             // @todo consider adding isValid token check for consistency with the Dart SDK
             // has token
             this.authStore.token &&
+            // that has not run out: PocketBase answers 401 to every request that
+            // carries an expired token, sign-in and the other public endpoints included
+            !isTokenPastExpiry(this.authStore.token) &&
             // auth header is not explicitly set
             this.getHeader(options.headers, "Authorization") === null
         ) {

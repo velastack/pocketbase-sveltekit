@@ -890,5 +890,34 @@ describe("RecordService", function () {
             assert.equal(impersonateClient.authStore.token, "impersonate_token");
             assert.equal(impersonateClient.authStore.record?.id, "impersonate_record_id");
         });
+
+        test("Should give the new client the fetch of the one it came from", async function () {
+            // In a SvelteKit hook the base URL is a path of the app's own, which
+            // only `event.fetch` can resolve.
+            const calls: Array<[string, any]> = [];
+            const eventFetch = async (url: any, config: any) => {
+                calls.push([String(url), config]);
+                const body = String(url).includes("/impersonate/")
+                    ? { token: "impersonate_token", record: { id: "u1" } }
+                    : { id: "r1" };
+                return new Response(JSON.stringify(body), { status: 200 });
+            };
+            const admin = new Client("/admin", null, "en-US", eventFetch as typeof fetch);
+            admin.authStore.save("auth_token", null);
+
+            const impersonated = await admin.collection("users").impersonate("u1", 3600);
+            const record = await impersonated.collection("notes").getOne("r1");
+
+            assert.equal(record.id, "r1");
+            assert.deepEqual(
+                calls.map(([url]) => url),
+                [
+                    "/admin/api/collections/users/impersonate/u1",
+                    "/admin/api/collections/notes/records/r1",
+                ],
+            );
+            assert.equal(calls[0][1].headers.Authorization, "auth_token");
+            assert.equal(calls[1][1].headers.Authorization, "impersonate_token");
+        });
     });
 });
