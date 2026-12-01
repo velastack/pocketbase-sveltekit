@@ -138,12 +138,20 @@ export class BaseAuthStore {
         try {
             data = JSON.parse(rawData);
             // normalize
-            if (typeof data === null || typeof data !== "object" || Array.isArray(data)) {
+            if (data === null || typeof data !== "object" || Array.isArray(data)) {
                 data = {};
             }
         } catch (_) {}
 
-        this.save(data.token || "", data.record || data.model || null);
+        // the cookie is whatever the browser sent: take nothing but a string for a token
+        // and an object for a record
+        const record = data.record || data.model;
+        this.save(
+            typeof data.token === "string" ? data.token : "",
+            record && typeof record === "object" && !Array.isArray(record)
+                ? record
+                : null,
+        );
     }
 
     /**

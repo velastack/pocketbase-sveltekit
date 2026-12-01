@@ -1163,6 +1163,9 @@ export class RecordService<M = RecordModel> extends CrudService<M> {
             this.client.baseURL,
             new SvelteKitAuthStore(),
             this.client.lang,
+            // with a base URL relative to the app (as in a SvelteKit hook) the
+            // new client can only be reached through the same fetch
+            this.client.fetch,
         );
 
         const authData = await client.send(

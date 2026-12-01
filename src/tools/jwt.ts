@@ -50,7 +50,8 @@ export function getTokenPayload(token: string): { [key: string]: any } {
     if (token) {
         try {
             const encodedPayload = decodeURIComponent(
-                atobPolyfill(token.split(".")[1])
+                // a JWT is base64url, which atob does not read: - and _ stand for + and /
+                atobPolyfill(token.split(".")[1].replace(/-/g, "+").replace(/_/g, "/"))
                     .split("")
                     .map(function (c: string) {
                         return "%" + ("00" + c.charCodeAt(0).toString(16)).slice(-2);
@@ -84,4 +85,16 @@ export function isTokenExpired(token: string, expirationThreshold = 0): boolean 
     }
 
     return true;
+}
+
+/**
+ * Checks whether a JWT token says of itself that it has run out.
+ *
+ * Unlike `isTokenExpired()` this is false for a string that is not a JWT at
+ * all: nothing is known about when that expires.
+ */
+export function isTokenPastExpiry(token: string): boolean {
+    const exp = getTokenPayload(token).exp;
+
+    return typeof exp === "number" && exp <= Date.now() / 1000;
 }

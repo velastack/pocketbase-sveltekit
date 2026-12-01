@@ -3,7 +3,7 @@ import { ClientResponseError } from "@/ClientResponseError";
 import { RecordService } from "@/services/RecordService";
 import { SvelteKitAuthStore } from "@/stores/SveltekitAuthStore";
 import { afterAll, afterEach, assert, beforeAll, describe, expect, test } from "vitest";
-import { FetchMock } from "./mocks";
+import { FetchMock, dummyJWT } from "./mocks";
 
 describe("Client", function () {
     const fetchMock = new FetchMock();
@@ -483,6 +483,99 @@ describe("Client", function () {
             const user = { id: "test-user", collectionId: "test-user" } as any;
             client.authStore.save("token123", user);
             await client.send("/user", { method: "GET" });
+        });
+
+        test("Should not send a token that has run out", async function () {
+            const client = new Client("test_base_url");
+            const sent: any[] = [];
+            const fetch = async (_: any, config: any): Promise<Response> => {
+                sent.push(config.headers.Authorization);
+                return new Response("{}", { status: 200 });
+            };
+            const inAnHour = Math.floor(Date.now() / 1000) + 3600;
+
+            const expired = dummyJWT({ exp: 1 });
+            const live = dummyJWT({ exp: inAnHour });
+            const withoutExp = dummyJWT({ id: "u1" });
+
+            for (const token of [expired, live, withoutExp, "an-opaque-token"]) {
+                client.authStore.save(token, null);
+                await client.send("/any", { method: "GET", fetch });
+            }
+            // what the caller sets is the caller's to send
+            client.authStore.save(expired, null);
+            await client.send("/any", {
+                method: "GET",
+                fetch,
+                headers: { Authorization: expired },
+            });
+
+            assert.deepEqual(sent, [
+                undefined,
+                live,
+                withoutExp,
+                "an-opaque-token",
+                expired,
+            ]);
+            // and the store is left as it was: this is about what is sent
+            assert.equal(client.authStore.token, expired);
+        });
+
+        test("Should sign in over an expired session", async function () {
+            // PocketBase, which turns away any request that carries a token it does
+            // not accept, whatever the endpoint: sign-in and password reset too.
+            const fresh = dummyJWT({ exp: Math.floor(Date.now() / 1000) + 3600 });
+            const pocketbase = async (url: any, config: any): Promise<Response> => {
+                const authorization = config.headers.Authorization;
+                if (authorization && authorization !== fresh) {
+                    return new Response(
+                        JSON.stringify({
+                            status: 401,
+                            message: "Missing or invalid authentication.",
+                            data: {},
+                        }),
+                        { status: 401 },
+                    );
+                }
+                if (String(url).endsWith("/auth-with-password")) {
+                    return new Response(
+                        JSON.stringify({ token: fresh, record: { id: "u1" } }),
+                        { status: 200 },
+                    );
+                }
+                return new Response(null, { status: 204 });
+            };
+            const client = new Client("test_base_url", null, "en-US", pocketbase);
+            client.authStore.save(dummyJWT({ exp: 1 }), { id: "u1" } as any);
+
+            assert.isTrue(
+                await client.collection("users").requestPasswordReset("ann@example.com"),
+            );
+            const auth = await client
+                .collection("users")
+                .authWithPassword("ann@example.com", "secret");
+
+            assert.equal(auth.token, fresh);
+            assert.equal(client.authStore.token, fresh);
+            assert.isTrue(client.authStore.isValid);
+        });
+
+        test("Should use the fetch the client was made with", async function () {
+            let called = 0;
+            const client = new Client("/admin", null, "en-US", async () => {
+                called++;
+                return new Response("{}", { status: 200 });
+            });
+
+            await client.send("/api/health", { method: "GET" });
+            await client.collection("users").getList(1, 1);
+            // one given for a single request comes first
+            await client.send("/api/health", {
+                method: "GET",
+                fetch: async () => new Response("{}", { status: 200 }),
+            });
+
+            assert.equal(called, 2);
         });
 
         test("Should use a custom fetch function", async function () {
